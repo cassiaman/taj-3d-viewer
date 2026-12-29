@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Taj Estraha — 3D Tour</title>
 <style>
+  *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+  button{touch-action:none}
   html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#101418;color:#fff}
   #app{position:fixed;inset:0}
   canvas{display:block}
@@ -20,7 +22,7 @@
   #track{width:min(420px,80vw);height:8px;background:#2a323a;border-radius:99px;overflow:hidden}
   #fill{height:100%;width:0;background:#b98a3c;transition:width .2s}
   #height{position:fixed;bottom:52px;left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:10px;align-items:center}
-  #height button{font-size:16px;padding:12px 22px;font-weight:700;background:rgba(20,26,32,.88)}
+  #height button{font-size:15px;padding:12px 16px;font-weight:700;background:rgba(20,26,32,.88)}
   #height button:active{background:#b98a3c}
   #hint{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:5;font-size:12.5px;white-space:nowrap;
         background:rgba(0,0,0,.55);padding:7px 14px;border-radius:999px;max-width:94vw;overflow:hidden;text-overflow:ellipsis}
@@ -43,6 +45,7 @@
   <button data-view="front"  id="b-front">Entrance</button>
   <button data-view="inside" id="b-inside">Inside</button>
   <button data-view="top"    id="b-top">Top</button>
+  <button id="b-look">👁 Look around</button>
   <button id="b-spin">⟳ Auto-rotate</button>
   <button id="b-lang">العربية</button>
   <button id="b-full">⛶</button>
@@ -55,6 +58,8 @@
   <div id="err"></div>
 </div>
 <div id="height">
+  <button id="b-left">◀ <span id="t-left">Left</span></button>
+  <button id="b-right"><span id="t-right">Right</span> ▶</button>
   <button id="b-down">▼ <span id="t-down">Down</span></button>
   <button id="b-up">▲ <span id="t-up">Up</span></button>
 </div>
@@ -151,6 +156,7 @@ const VIEWS = {
 };
 function goView(name){
   if(!box) return;
+  setLookMode(name === 'inside' || name === 'front');
   const c = box.getCenter(new THREE.Vector3());
   const s = box.getSize(new THREE.Vector3());
   const v = VIEWS[name](c,s);
@@ -161,19 +167,71 @@ function animateTo(pos, tgt){
   tween = { p0:camera.position.clone(), t0:controls.target.clone(), p1:pos, t1:tgt, k:0 };
 }
 
+/* Look-around mode: drag turns your head in place (like standing there).
+   Orbit mode: drag circles around the building. */
+let lookMode = false;
+const lookBtn = document.getElementById('b-look');
+function setLookMode(on){
+  lookMode = on;
+  controls.enableRotate = !on;
+  controls.enablePan = !on;
+  lookBtn.classList.toggle('on', on);
+}
+lookBtn.addEventListener('click', () => setLookMode(!lookMode));
+
+function headTurn(dYaw, dPitch){
+  const dir = controls.target.clone().sub(camera.position);
+  const dist = Math.max(dir.length(), 1);
+  const sph = new THREE.Spherical().setFromVector3(dir.normalize());
+  sph.theta += dYaw;
+  sph.phi = THREE.MathUtils.clamp(sph.phi + dPitch, 0.12, Math.PI - 0.12);
+  controls.target.copy(camera.position)
+    .add(new THREE.Vector3().setFromSpherical(sph).multiplyScalar(dist));
+}
+
+/* drag = turn head (look mode); double-tap = go to that spot */
+const pointers = new Map();
+let lastTap = 0, tapX = 0, tapY = 0;
+renderer.domElement.addEventListener('pointerdown', e => {
+  pointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
+});
+renderer.domElement.addEventListener('pointermove', e => {
+  const p = pointers.get(e.pointerId);
+  if(!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  if(lookMode && pointers.size === 1) headTurn(-dx * 0.005, -dy * 0.005);
+});
+function endPointer(e){
+  const wasSingle = pointers.size === 1;
+  pointers.delete(e.pointerId);
+  if(wasSingle && e.type === 'pointerup'){
+    const now = performance.now();
+    if(now - lastTap < 350 && Math.hypot(e.clientX-tapX, e.clientY-tapY) < 40){
+      lastTap = 0;
+      focusAt(e.clientX, e.clientY);
+    } else { lastTap = now; tapX = e.clientX; tapY = e.clientY; }
+  }
+}
+renderer.domElement.addEventListener('pointerup', endPointer);
+renderer.domElement.addEventListener('pointercancel', endPointer);
+document.addEventListener('contextmenu', e => e.preventDefault());
+
 /* double-tap / double-click: focus the point you tapped (walk inside) */
 const ray = new THREE.Raycaster();
 let model = null;
-renderer.domElement.addEventListener('dblclick', e => {
+function focusAt(clientX, clientY){
   if(!model) return;
-  const ndc = new THREE.Vector2((e.clientX/innerWidth)*2-1, -(e.clientY/innerHeight)*2+1);
+  const ndc = new THREE.Vector2((clientX/innerWidth)*2-1, -(clientY/innerHeight)*2+1);
   ray.setFromCamera(ndc, camera);
   const hit = ray.intersectObject(model, true)[0];
   if(hit){
     const dir = camera.position.clone().sub(hit.point).normalize();
+    setLookMode(true);
     animateTo(hit.point.clone().add(dir.multiplyScalar(6)), hit.point.clone());
   }
-});
+}
+renderer.domElement.addEventListener('dblclick', e => focusAt(e.clientX, e.clientY));
 
 const fillEl = document.getElementById('fill');
 const pctEl  = document.getElementById('pct');
@@ -252,15 +310,27 @@ function bindHeight(id, dir){
 }
 bindHeight('b-up', 1);
 bindHeight('b-down', -1);
+let turnDir = 0;
+function bindTurn(id, dir){
+  const el = document.getElementById(id);
+  const start = e => { e.preventDefault(); turnDir = dir; el.classList.add('on'); };
+  const stop = () => { if(turnDir === dir) turnDir = 0; el.classList.remove('on'); };
+  el.addEventListener('pointerdown', start);
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointerleave', stop);
+  el.addEventListener('pointercancel', stop);
+}
+bindTurn('b-left', 1);
+bindTurn('b-right', -1);
 
 /* Arabic / English */
 const T = {
   en:{title:'Taj Estraha — 3D Tour',sub:'Drag to look around · Scroll / pinch to zoom · Double-tap a spot to go there',
-      aerial:'Aerial',front:'Entrance',inside:'Inside',top:'Top',spin:'⟳ Auto-rotate',lang:'العربية',up:'Up',down:'Down',
+      aerial:'Aerial',front:'Entrance',inside:'Inside',top:'Top',spin:'⟳ Auto-rotate',lang:'العربية',up:'Up',down:'Down',left:'Left',right:'Right',look:'👁 Look around',
       load:'Loading the 3D model…',dir:'ltr',
       hint:'🖱️ Drag = look  ·  Wheel / pinch = zoom  ·  Right-drag / two fingers = move  ·  Double-tap = focus there  ·  ▲▼ buttons = camera height'},
   ar:{title:'تاج استراحة — جولة ثلاثية الأبعاد',sub:'اسحب للنظر حولك · قرّب بإصبعين أو عجلة الفأرة · انقر مرتين على مكان للذهاب إليه',
-      aerial:'منظر جوي',front:'المدخل',inside:'من الداخل',top:'من الأعلى',spin:'⟳ دوران تلقائي',lang:'English',up:'لأعلى',down:'لأسفل',
+      aerial:'منظر جوي',front:'المدخل',inside:'من الداخل',top:'من الأعلى',spin:'⟳ دوران تلقائي',lang:'English',up:'لأعلى',down:'لأسفل',left:'يسار',right:'يمين',look:'👁 النظر حولك',
       load:'جارٍ تحميل النموذج ثلاثي الأبعاد…',dir:'rtl',
       hint:'🖱️ السحب = النظر  ·  العجلة / الإصبعان = التقريب  ·  السحب بالزر الأيمن = التحرك  ·  النقر المزدوج = التركيز هناك  ·  زرا ▲▼ = ارتفاع الكاميرا'}
 };
@@ -279,6 +349,9 @@ function setLang(l){
   document.getElementById('t-load').textContent = t.load;
   document.getElementById('t-up').textContent = t.up;
   document.getElementById('t-down').textContent = t.down;
+  document.getElementById('t-left').textContent = t.left;
+  document.getElementById('t-right').textContent = t.right;
+  lookBtn.textContent = t.look;
   document.getElementById('hint').textContent = t.hint;
 }
 document.getElementById('b-lang').addEventListener('click', () => setLang(lang==='en'?'ar':'en'));
@@ -297,6 +370,7 @@ renderer.setAnimationLoop(() => {
     controls.target.lerpVectors(tween.t0, tween.t1, e);
     if(tween.k >= 1) tween = null;
   }
+  if(turnDir !== 0) headTurn(turnDir * 0.014, 0);
   if(heightDir !== 0){
     const dy = heightDir * 0.35;
     const newY = THREE.MathUtils.clamp(camera.position.y + dy, 0.6, 90);
