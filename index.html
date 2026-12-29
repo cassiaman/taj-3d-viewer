@@ -58,7 +58,7 @@
   <div id="err"></div>
 </div>
 <div id="height">
-  <span></span><button id="b-up" aria-label="Up">▲</button><span></span>
+  <button id="b-orbit-left" aria-label="Rotate left">↺</button><button id="b-up" aria-label="Up">▲</button><button id="b-orbit-right" aria-label="Rotate right">↻</button>
   <button id="b-left" aria-label="Left">◀</button><button id="b-level">⟲ <span id="t-level">Level</span></button><button id="b-right" aria-label="Right">▶</button>
   <span></span><button id="b-down" aria-label="Down">▼</button><span></span>
 </div>
@@ -329,6 +329,30 @@ function bindTurn(id, dir){
 bindTurn('b-left', 1);
 bindTurn('b-right', -1);
 
+/* Orbit buttons: rotate around the building axis (hold) */
+let orbitDir = 0;
+function bindOrbit(id, dir){
+  const el = document.getElementById(id);
+  const start = e => { e.preventDefault(); orbitDir = dir; el.classList.add('on'); };
+  const stop = () => { if(orbitDir === dir) orbitDir = 0; el.classList.remove('on'); };
+  el.addEventListener('pointerdown', start);
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointerleave', stop);
+  el.addEventListener('pointercancel', stop);
+}
+bindOrbit('b-orbit-left', 1);
+bindOrbit('b-orbit-right', -1);
+function orbitStep(angle){
+  const axis = modelCenter ? new THREE.Vector3(modelCenter.x, 0, modelCenter.z)
+                           : new THREE.Vector3(controls.target.x, 0, controls.target.z);
+  for(const v of [camera.position, controls.target]){
+    const dx = v.x - axis.x, dz = v.z - axis.z;
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    v.x = axis.x + dx * cos - dz * sin;
+    v.z = axis.z + dx * sin + dz * cos;
+  }
+}
+
 /* Level button: make the view horizontal, parallel to the site surface */
 function levelHead(){
   const dir = controls.target.clone().sub(camera.position);
@@ -400,6 +424,7 @@ renderer.setAnimationLoop(() => {
     if(tween.k >= 1) tween = null;
   }
   if(turnDir !== 0) headTurn(turnDir * 0.014, 0);
+  if(orbitDir !== 0) orbitStep(orbitDir * 0.012);
   if(spinning && lookMode) headTurn(0.0035, 0);
   if(heightDir !== 0){
     const dy = heightDir * 0.35;
