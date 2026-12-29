@@ -21,8 +21,8 @@
            background:#101418;z-index:10;text-align:center;padding:20px}
   #track{width:min(420px,80vw);height:8px;background:#2a323a;border-radius:99px;overflow:hidden}
   #fill{height:100%;width:0;background:#b98a3c;transition:width .2s}
-  #height{position:fixed;bottom:52px;left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:10px;align-items:center}
-  #height button{font-size:15px;padding:12px 16px;font-weight:700;background:rgba(20,26,32,.88)}
+  #height{position:fixed;bottom:52px;left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:7px;align-items:center;max-width:98vw;flex-wrap:wrap;justify-content:center}
+  #height button{font-size:14px;padding:12px 13px;font-weight:700;background:rgba(20,26,32,.88)}
   #height button:active{background:#b98a3c}
   #hint{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:5;font-size:12.5px;white-space:nowrap;
         background:rgba(0,0,0,.55);padding:7px 14px;border-radius:999px;max-width:94vw;overflow:hidden;text-overflow:ellipsis}
@@ -58,6 +58,7 @@
   <div id="err"></div>
 </div>
 <div id="height">
+  <button id="b-level">⟲ <span id="t-level">Level</span></button>
   <button id="b-left">◀ <span id="t-left">Left</span></button>
   <button id="b-right"><span id="t-right">Right</span> ▶</button>
   <button id="b-down">▼ <span id="t-down">Down</span></button>
@@ -147,7 +148,8 @@ sun.shadow.normalBias = 0.15;
 scene.add(sun);
 scene.add(sun.target);
 
-let box = null;         // model bounding box
+let box = null;
+let modelCenter = null;         // model bounding box
 const VIEWS = {
   aerial(c,s){ return { pos:[c.x+s.x*0.85, s.y*2.6+30, c.z+s.z*0.95], tgt:[c.x, 0, c.z] }; },
   front (c,s){ return { pos:[c.x, 3, c.z+s.z*0.5+28],              tgt:[c.x, 4, c.z+s.z*0.32] }; },
@@ -267,6 +269,7 @@ loader.load(modelUrl,
     scene.add(model);
     box = new THREE.Box3().setFromObject(model);
     const c = box.getCenter(new THREE.Vector3());
+    modelCenter = c.clone();
     const sz = box.getSize(new THREE.Vector3());
     const r = Math.max(sz.x, sz.z) * 0.75;
     sun.target.position.set(c.x, 0, c.z);
@@ -328,14 +331,40 @@ function bindTurn(id, dir){
 bindTurn('b-left', 1);
 bindTurn('b-right', -1);
 
+/* Level button: make the view horizontal, parallel to the site surface */
+function levelHead(){
+  const dir = controls.target.clone().sub(camera.position);
+  const dist = Math.max(dir.length(), 6);
+  const sph = new THREE.Spherical().setFromVector3(dir.clone().normalize());
+  let horiz = new THREE.Vector3(Math.sin(sph.theta), 0, Math.cos(sph.theta));
+  if(modelCenter){
+    const toCenter = new THREE.Vector3(modelCenter.x - camera.position.x, 0, modelCenter.z - camera.position.z);
+    if(toCenter.length() > 8) horiz = toCenter.normalize();
+  }
+  if(horiz.lengthSq() < 0.001) horiz.set(0, 0, -1);
+  horiz.normalize();
+  let pos = camera.position.clone();
+  if(modelCenter && pos.y > 40){
+    /* From high above: step back and down so the building is in frame, still level */
+    pos = new THREE.Vector3(modelCenter.x - horiz.x * 130, 32, modelCenter.z - horiz.z * 130);
+  }
+  const target = pos.clone().add(horiz.clone().multiplyScalar(Math.max(dist, 30)));
+  target.y = pos.y;
+  animateTo(pos, target);
+}
+document.getElementById('b-level').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  levelHead();
+});
+
 /* Arabic / English */
 const T = {
   en:{title:'Taj Estraha — 3D Tour',sub:'Drag to look around · Scroll / pinch to zoom · Double-tap a spot to go there',
-      aerial:'Aerial',front:'Entrance',inside:'Inside',top:'Top',spin:'⟳ Auto-rotate',lang:'العربية',up:'Up',down:'Down',left:'Left',right:'Right',look:'👁 Look around',
+      aerial:'Aerial',front:'Entrance',inside:'Inside',top:'Top',spin:'⟳ Auto-rotate',lang:'العربية',up:'Up',down:'Down',left:'Left',right:'Right',level:'Level',look:'👁 Look around',
       load:'Loading the 3D model…',dir:'ltr',
       hint:'🖱️ Drag = look  ·  Wheel / pinch = zoom  ·  Right-drag / two fingers = move  ·  Double-tap = focus there  ·  ▲▼ buttons = camera height'},
   ar:{title:'تاج استراحة — جولة ثلاثية الأبعاد',sub:'اسحب للنظر حولك · قرّب بإصبعين أو عجلة الفأرة · انقر مرتين على مكان للذهاب إليه',
-      aerial:'منظر جوي',front:'المدخل',inside:'من الداخل',top:'من الأعلى',spin:'⟳ دوران تلقائي',lang:'English',up:'لأعلى',down:'لأسفل',left:'يسار',right:'يمين',look:'👁 النظر حولك',
+      aerial:'منظر جوي',front:'المدخل',inside:'من الداخل',top:'من الأعلى',spin:'⟳ دوران تلقائي',lang:'English',up:'لأعلى',down:'لأسفل',left:'يسار',right:'يمين',level:'مستوى',look:'👁 النظر حولك',
       load:'جارٍ تحميل النموذج ثلاثي الأبعاد…',dir:'rtl',
       hint:'🖱️ السحب = النظر  ·  العجلة / الإصبعان = التقريب  ·  السحب بالزر الأيمن = التحرك  ·  النقر المزدوج = التركيز هناك  ·  زرا ▲▼ = ارتفاع الكاميرا'}
 };
@@ -356,6 +385,7 @@ function setLang(l){
   document.getElementById('t-down').textContent = t.down;
   document.getElementById('t-left').textContent = t.left;
   document.getElementById('t-right').textContent = t.right;
+  document.getElementById('t-level').textContent = t.level;
   lookBtn.textContent = t.look;
   document.getElementById('hint').textContent = t.hint;
 }
