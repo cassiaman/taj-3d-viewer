@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Taj Estraha — 3D Tour</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#101418;color:#fff}
+  #app{position:fixed;inset:0}
+  canvas{display:block}
+  .bar{position:fixed;left:0;right:0;top:0;display:flex;gap:8px;align-items:center;padding:10px 12px;
+       background:linear-gradient(rgba(0,0,0,.55),transparent);z-index:5;flex-wrap:wrap}
+  .title{font-weight:700;font-size:17px;margin-inline-end:auto;text-shadow:0 1px 4px #000}
+  .title small{display:block;font-weight:400;font-size:12px;opacity:.85}
+  button{background:rgba(20,26,32,.82);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:999px;
+         padding:8px 14px;font-size:14px;cursor:pointer;backdrop-filter:blur(4px)}
+  button:hover,button.on{background:#b98a3c;border-color:#b98a3c}
+  #loading{position:fixed;inset:0;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;
+           background:#101418;z-index:10;text-align:center;padding:20px}
+  #track{width:min(420px,80vw);height:8px;background:#2a323a;border-radius:99px;overflow:hidden}
+  #fill{height:100%;width:0;background:#b98a3c;transition:width .2s}
+  #hint{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:5;font-size:12.5px;white-space:nowrap;
+        background:rgba(0,0,0,.55);padding:7px 14px;border-radius:999px;max-width:94vw;overflow:hidden;text-overflow:ellipsis}
+  #err{display:none;color:#ffb4a2;max-width:560px;line-height:1.5}
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<div id="app"></div>
+
+<div class="bar">
+  <div class="title"><span id="t-title">Taj Estraha — 3D Tour</span>
+    <small id="t-sub">Drag to look around · Scroll / pinch to zoom · Double-tap a spot to go there</small></div>
+  <button data-view="aerial" id="b-aerial">Aerial</button>
+  <button data-view="front"  id="b-front">Entrance</button>
+  <button data-view="inside" id="b-inside">Inside</button>
+  <button data-view="top"    id="b-top">Top</button>
+  <button id="b-spin">⟳ Auto-rotate</button>
+  <button id="b-lang">العربية</button>
+  <button id="b-full">⛶</button>
+</div>
+
+<div id="loading">
+  <div style="font-size:20px;font-weight:700" id="t-load">Loading the 3D model…</div>
+  <div id="track"><div id="fill"></div></div>
+  <div id="pct">0%</div>
+  <div id="err"></div>
+</div>
+<div id="hint">🖱️ Drag = look &nbsp;·&nbsp; Wheel / pinch = zoom &nbsp;·&nbsp; Right-drag / two fingers = move &nbsp;·&nbsp; Double-tap = focus there</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+/* ============================================================
+   MODEL LOCATION — the big file stays on Google Drive.
+   Put the Drive file ID of the .glb between the quotes.
+   (Share that Drive file as "Anyone with the link → Viewer".)
+   Leave empty to load a local model.glb next to this page.
+   ============================================================ */
+const DRIVE_FILE_ID = "1Xwtv3PabpWmp8VIpqOLdSPhWfEXSsHoq";
+
+const params = new URLSearchParams(location.search);
+const modelUrl = params.get('model')
+  || (DRIVE_FILE_ID && !DRIVE_FILE_ID.startsWith('__')
+      ? `https://drive.usercontent.google.com/download?id=${DRIVE_FILE_ID}&export=download&confirm=t`
+      : 'model.glb');
+
+const app = document.getElementById('app');
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xbfd6e4);
+scene.fog = new THREE.Fog(0xbfd6e4, 400, 1400);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.1, 3000);
+camera.position.set(90, 60, 90);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.maxPolarAngle = Math.PI * 0.52;   // don't go under the ground
+controls.minDistance = 0.5;
+controls.maxDistance = 600;
+controls.autoRotateSpeed = 0.7;
+
+scene.add(new THREE.HemisphereLight(0xdfefff, 0x8a7a5f, 1.15));
+const sun = new THREE.DirectionalLight(0xfff2dd, 2.4);
+sun.position.set(120, 180, 60);
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0xcfe4ff, 0.5);
+fill.position.set(-100, 80, -120);
+scene.add(fill);
+
+let box = null;         // model bounding box
+const VIEWS = {
+  aerial(c,s){ return { pos:[c.x+s.x*0.85, s.y*2.6+30, c.z+s.z*0.95], tgt:[c.x, 0, c.z] }; },
+  front (c,s){ return { pos:[c.x, 3, c.z+s.z*0.5+28],              tgt:[c.x, 4, c.z+s.z*0.32] }; },
+  inside(c,s){ return { pos:[c.x, 2.2, c.z+s.z*0.30],              tgt:[c.x, 2.2, c.z-s.z*0.30] }; },
+  top   (c,s){ return { pos:[c.x, Math.max(s.x,s.z)*1.15, c.z+0.01], tgt:[c.x, 0, c.z] }; },
+};
+function goView(name){
+  if(!box) return;
+  const c = box.getCenter(new THREE.Vector3());
+  const s = box.getSize(new THREE.Vector3());
+  const v = VIEWS[name](c,s);
+  animateTo(new THREE.Vector3(...v.pos), new THREE.Vector3(...v.tgt));
+}
+let tween = null;
+function animateTo(pos, tgt){
+  tween = { p0:camera.position.clone(), t0:controls.target.clone(), p1:pos, t1:tgt, k:0 };
+}
+
+/* double-tap / double-click: focus the point you tapped (walk inside) */
+const ray = new THREE.Raycaster();
+let model = null;
+renderer.domElement.addEventListener('dblclick', e => {
+  if(!model) return;
+  const ndc = new THREE.Vector2((e.clientX/innerWidth)*2-1, -(e.clientY/innerHeight)*2+1);
+  ray.setFromCamera(ndc, camera);
+  const hit = ray.intersectObject(model, true)[0];
+  if(hit){
+    const dir = camera.position.clone().sub(hit.point).normalize();
+    animateTo(hit.point.clone().add(dir.multiplyScalar(6)), hit.point.clone());
+  }
+});
+
+const fillEl = document.getElementById('fill');
+const pctEl  = document.getElementById('pct');
+const loader = new GLTFLoader();
+const draco = new DRACOLoader();
+draco.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/');
+loader.setDRACOLoader(draco);
+
+loader.load(modelUrl,
+  gltf => {
+    model = gltf.scene;
+    scene.add(model);
+    box = new THREE.Box3().setFromObject(model);
+    document.getElementById('loading').style.display = 'none';
+    goView('aerial');
+  },
+  xhr => {
+    if(xhr.total){
+      const p = Math.round(xhr.loaded/xhr.total*100);
+      fillEl.style.width = p+'%';
+      pctEl.textContent = p+'%  ('+(xhr.loaded/1048576).toFixed(1)+' MB)';
+    } else {
+      pctEl.textContent = (xhr.loaded/1048576).toFixed(1)+' MB';
+    }
+  },
+  err => {
+    document.getElementById('t-load').textContent = 'Could not load the model.';
+    const e = document.getElementById('err');
+    e.style.display = 'block';
+    e.textContent = 'Check that the model file on Google Drive is shared as "Anyone with the link", then reload this page. ('+(err?.message||err)+')';
+    pctEl.textContent = '';
+  });
+
+document.querySelectorAll('[data-view]').forEach(b =>
+  b.addEventListener('click', () => goView(b.dataset.view)));
+
+const spinBtn = document.getElementById('b-spin');
+spinBtn.addEventListener('click', () => {
+  controls.autoRotate = !controls.autoRotate;
+  spinBtn.classList.toggle('on', controls.autoRotate);
+});
+document.getElementById('b-full').addEventListener('click', () => {
+  document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+});
+
+/* Arabic / English */
+const T = {
+  en:{title:'Taj Estraha — 3D Tour',sub:'Drag to look around · Scroll / pinch to zoom · Double-tap a spot to go there',
+      aerial:'Aerial',front:'Entrance',inside:'Inside',top:'Top',spin:'⟳ Auto-rotate',lang:'العربية',
+      load:'Loading the 3D model…',dir:'ltr',
+      hint:'🖱️ Drag = look  ·  Wheel / pinch = zoom  ·  Right-drag / two fingers = move  ·  Double-tap = focus there'},
+  ar:{title:'تاج استراحة — جولة ثلاثية الأبعاد',sub:'اسحب للنظر حولك · قرّب بإصبعين أو عجلة الفأرة · انقر مرتين على مكان للذهاب إليه',
+      aerial:'منظر جوي',front:'المدخل',inside:'من الداخل',top:'من الأعلى',spin:'⟳ دوران تلقائي',lang:'English',
+      load:'جارٍ تحميل النموذج ثلاثي الأبعاد…',dir:'rtl',
+      hint:'🖱️ السحب = النظر  ·  العجلة / الإصبعان = التقريب  ·  السحب بالزر الأيمن = التحرك  ·  النقر المزدوج = التركيز هناك'}
+};
+let lang = 'en';
+function setLang(l){
+  lang = l; const t = T[l];
+  document.documentElement.lang = l; document.documentElement.dir = t.dir;
+  document.getElementById('t-title').textContent = t.title;
+  document.getElementById('t-sub').textContent = t.sub;
+  document.getElementById('b-aerial').textContent = t.aerial;
+  document.getElementById('b-front').textContent = t.front;
+  document.getElementById('b-inside').textContent = t.inside;
+  document.getElementById('b-top').textContent = t.top;
+  spinBtn.textContent = t.spin;
+  document.getElementById('b-lang').textContent = t.lang;
+  document.getElementById('t-load').textContent = t.load;
+  document.getElementById('hint').textContent = t.hint;
+}
+document.getElementById('b-lang').addEventListener('click', () => setLang(lang==='en'?'ar':'en'));
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+renderer.setAnimationLoop(() => {
+  if(tween){
+    tween.k = Math.min(1, tween.k + 0.025);
+    const e = 1 - Math.pow(1-tween.k, 3);
+    camera.position.lerpVectors(tween.p0, tween.p1, e);
+    controls.target.lerpVectors(tween.t0, tween.t1, e);
+    if(tween.k >= 1) tween = null;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
