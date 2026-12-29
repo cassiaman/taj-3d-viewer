@@ -19,6 +19,9 @@
            background:#101418;z-index:10;text-align:center;padding:20px}
   #track{width:min(420px,80vw);height:8px;background:#2a323a;border-radius:99px;overflow:hidden}
   #fill{height:100%;width:0;background:#b98a3c;transition:width .2s}
+  #height{position:fixed;bottom:52px;left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:10px;align-items:center}
+  #height button{font-size:16px;padding:12px 22px;font-weight:700;background:rgba(20,26,32,.88)}
+  #height button:active{background:#b98a3c}
   #hint{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:5;font-size:12.5px;white-space:nowrap;
         background:rgba(0,0,0,.55);padding:7px 14px;border-radius:999px;max-width:94vw;overflow:hidden;text-overflow:ellipsis}
   #err{display:none;color:#ffb4a2;max-width:560px;line-height:1.5}
@@ -51,6 +54,10 @@
   <div id="pct">0%</div>
   <div id="err"></div>
 </div>
+<div id="height">
+  <button id="b-down">▼ <span id="t-down">Down</span></button>
+  <button id="b-up">▲ <span id="t-up">Up</span></button>
+</div>
 <div id="hint">🖱️ Drag = look &nbsp;·&nbsp; Wheel / pinch = zoom &nbsp;·&nbsp; Right-drag / two fingers = move &nbsp;·&nbsp; Double-tap = focus there</div>
 
 <script type="module">
@@ -58,6 +65,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 /* ============================================================
    MODEL LOCATION — the big file is hosted on Cloudflare Pages
@@ -75,31 +83,64 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMappingExposure = 0.72;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xbfd6e4);
-scene.fog = new THREE.Fog(0xbfd6e4, 400, 1400);
+scene.fog = new THREE.Fog(0xcfe0ec, 500, 1600);
 
-const camera = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.1, 3000);
+/* realistic sky + sun, like a Blender outdoor render */
+const sunDir = new THREE.Vector3();
+const elevation = 32, azimuth = -38;
+sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90-elevation), THREE.MathUtils.degToRad(azimuth));
+/* blue gradient sky dome */
+const sky = new THREE.Mesh(
+  new THREE.SphereGeometry(5000, 32, 15),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: {
+      top: {value: new THREE.Color(0x2e6db0)},
+      mid: {value: new THREE.Color(0x7fb2dd)},
+      horizon: {value: new THREE.Color(0xe6eff5)},
+    },
+    vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: `varying vec3 vP; uniform vec3 top; uniform vec3 mid; uniform vec3 horizon;
+      void main(){ float h = normalize(vP).y;
+        vec3 c = h > 0.18 ? mix(mid, top, smoothstep(0.18, 0.65, h))
+                          : mix(horizon, mid, smoothstep(-0.02, 0.18, h));
+        gl_FragColor = vec4(c, 1.0); }`,
+  })
+);
+scene.add(sky);
+
+/* soft environment light so shaded sides keep colour, not grey */
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.25;
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.1, 12000);
 camera.position.set(90, 60, 90);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
-controls.maxPolarAngle = Math.PI * 0.52;   // don't go under the ground
+controls.maxPolarAngle = Math.PI * 0.85;   // allow looking up from inside
+controls.minPolarAngle = Math.PI * 0.03;
 controls.minDistance = 0.5;
 controls.maxDistance = 600;
 controls.autoRotateSpeed = 0.7;
 
-scene.add(new THREE.HemisphereLight(0xdfefff, 0x8a7a5f, 1.15));
-const sun = new THREE.DirectionalLight(0xfff2dd, 2.4);
-sun.position.set(120, 180, 60);
+scene.add(new THREE.HemisphereLight(0xdfefff, 0x9a8668, 0.4));
+const sun = new THREE.DirectionalLight(0xfff1da, 3.6);
+sun.position.copy(sunDir).multiplyScalar(300);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.15;
 scene.add(sun);
-const fill = new THREE.DirectionalLight(0xcfe4ff, 0.5);
-fill.position.set(-100, 80, -120);
-scene.add(fill);
+scene.add(sun.target);
 
 let box = null;         // model bounding box
 const VIEWS = {
@@ -144,8 +185,28 @@ loader.setDRACOLoader(draco);
 loader.load(modelUrl,
   gltf => {
     model = gltf.scene;
+    model.traverse(o => {
+      if(o.isMesh){
+        o.castShadow = true;
+        o.receiveShadow = true;
+        if(o.material && 'envMapIntensity' in o.material) o.material.envMapIntensity = 0.55;
+        const maxAniso = renderer.capabilities.getMaxAnisotropy();
+        for(const m of [].concat(o.material||[])){
+          for(const k of ['map','normalMap','roughnessMap','metalnessMap','aoMap','emissiveMap']){
+            if(m[k]){ m[k].anisotropy = Math.min(8, maxAniso); m[k].needsUpdate = true; }
+          }
+        }
+      }
+    });
     scene.add(model);
     box = new THREE.Box3().setFromObject(model);
+    const c = box.getCenter(new THREE.Vector3());
+    const sz = box.getSize(new THREE.Vector3());
+    const r = Math.max(sz.x, sz.z) * 0.75;
+    sun.target.position.set(c.x, 0, c.z);
+    sun.position.set(c.x + sunDir.x*300, sunDir.y*300, c.z + sunDir.z*300);
+    Object.assign(sun.shadow.camera, {left:-r, right:r, top:r, bottom:-r, near:10, far:700});
+    sun.shadow.camera.updateProjectionMatrix();
     document.getElementById('loading').style.display = 'none';
     goView('aerial');
   },
@@ -178,16 +239,30 @@ document.getElementById('b-full').addEventListener('click', () => {
   document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 });
 
+/* Up / Down buttons: raise or lower the camera (hold to keep moving) */
+let heightDir = 0;
+function bindHeight(id, dir){
+  const el = document.getElementById(id);
+  const start = e => { e.preventDefault(); heightDir = dir; el.classList.add('on'); };
+  const stop = () => { if(heightDir === dir) heightDir = 0; el.classList.remove('on'); };
+  el.addEventListener('pointerdown', start);
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointerleave', stop);
+  el.addEventListener('pointercancel', stop);
+}
+bindHeight('b-up', 1);
+bindHeight('b-down', -1);
+
 /* Arabic / English */
 const T = {
   en:{title:'Taj Estraha — 3D Tour',sub:'Drag to look around · Scroll / pinch to zoom · Double-tap a spot to go there',
-      aerial:'Aerial',front:'Entrance',inside:'Inside',top:'Top',spin:'⟳ Auto-rotate',lang:'العربية',
+      aerial:'Aerial',front:'Entrance',inside:'Inside',top:'Top',spin:'⟳ Auto-rotate',lang:'العربية',up:'Up',down:'Down',
       load:'Loading the 3D model…',dir:'ltr',
-      hint:'🖱️ Drag = look  ·  Wheel / pinch = zoom  ·  Right-drag / two fingers = move  ·  Double-tap = focus there'},
+      hint:'🖱️ Drag = look  ·  Wheel / pinch = zoom  ·  Right-drag / two fingers = move  ·  Double-tap = focus there  ·  ▲▼ buttons = camera height'},
   ar:{title:'تاج استراحة — جولة ثلاثية الأبعاد',sub:'اسحب للنظر حولك · قرّب بإصبعين أو عجلة الفأرة · انقر مرتين على مكان للذهاب إليه',
-      aerial:'منظر جوي',front:'المدخل',inside:'من الداخل',top:'من الأعلى',spin:'⟳ دوران تلقائي',lang:'English',
+      aerial:'منظر جوي',front:'المدخل',inside:'من الداخل',top:'من الأعلى',spin:'⟳ دوران تلقائي',lang:'English',up:'لأعلى',down:'لأسفل',
       load:'جارٍ تحميل النموذج ثلاثي الأبعاد…',dir:'rtl',
-      hint:'🖱️ السحب = النظر  ·  العجلة / الإصبعان = التقريب  ·  السحب بالزر الأيمن = التحرك  ·  النقر المزدوج = التركيز هناك'}
+      hint:'🖱️ السحب = النظر  ·  العجلة / الإصبعان = التقريب  ·  السحب بالزر الأيمن = التحرك  ·  النقر المزدوج = التركيز هناك  ·  زرا ▲▼ = ارتفاع الكاميرا'}
 };
 let lang = 'en';
 function setLang(l){
@@ -202,6 +277,8 @@ function setLang(l){
   spinBtn.textContent = t.spin;
   document.getElementById('b-lang').textContent = t.lang;
   document.getElementById('t-load').textContent = t.load;
+  document.getElementById('t-up').textContent = t.up;
+  document.getElementById('t-down').textContent = t.down;
   document.getElementById('hint').textContent = t.hint;
 }
 document.getElementById('b-lang').addEventListener('click', () => setLang(lang==='en'?'ar':'en'));
@@ -219,6 +296,13 @@ renderer.setAnimationLoop(() => {
     camera.position.lerpVectors(tween.p0, tween.p1, e);
     controls.target.lerpVectors(tween.t0, tween.t1, e);
     if(tween.k >= 1) tween = null;
+  }
+  if(heightDir !== 0){
+    const dy = heightDir * 0.35;
+    const newY = THREE.MathUtils.clamp(camera.position.y + dy, 0.6, 90);
+    const applied = newY - camera.position.y;
+    camera.position.y = newY;
+    controls.target.y = Math.max(0.4, controls.target.y + applied);
   }
   controls.update();
   renderer.render(scene, camera);
