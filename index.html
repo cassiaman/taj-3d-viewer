@@ -60,18 +60,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 
 /* ============================================================
-   MODEL LOCATION — the big file stays on Google Drive.
-   Put the Drive file ID of the .glb between the quotes.
-   (Share that Drive file as "Anyone with the link → Viewer".)
-   Leave empty to load a local model.glb next to this page.
+   MODEL LOCATION — the big file is hosted on Cloudflare Pages
+   (free), not in this GitHub repo. Google Drive cannot serve
+   a model into a web page, so do not point this at Drive.
    ============================================================ */
-const DRIVE_FILE_ID = "1Xwtv3PabpWmp8VIpqOLdSPhWfEXSsHoq";
+const MODEL_URL = "https://taj-3d-viewer.pages.dev/model.glb";
 
 const params = new URLSearchParams(location.search);
-const modelUrl = params.get('model')
-  || (DRIVE_FILE_ID && !DRIVE_FILE_ID.startsWith('__')
-      ? `https://drive.usercontent.google.com/download?id=${DRIVE_FILE_ID}&export=download&confirm=t`
-      : 'model.glb');
+const modelUrl = params.get('model') || MODEL_URL;
 
 const app = document.getElementById('app');
 const renderer = new THREE.WebGLRenderer({ antialias:true });
@@ -166,7 +162,7 @@ loader.load(modelUrl,
     document.getElementById('t-load').textContent = 'Could not load the model.';
     const e = document.getElementById('err');
     e.style.display = 'block';
-    e.textContent = 'Check that the model file on Google Drive is shared as "Anyone with the link", then reload this page. ('+(err?.message||err)+')';
+    e.textContent = 'Please check your internet connection, then reload this page. ('+(err?.message||err)+')';
     pctEl.textContent = '';
   });
 
