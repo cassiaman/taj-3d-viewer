@@ -21,8 +21,8 @@
            background:#101418;z-index:10;text-align:center;padding:20px}
   #track{width:min(420px,80vw);height:8px;background:#2a323a;border-radius:99px;overflow:hidden}
   #fill{height:100%;width:0;background:#b98a3c;transition:width .2s}
-  #height{position:fixed;bottom:52px;left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:7px;align-items:center;max-width:98vw;flex-wrap:wrap;justify-content:center}
-  #height button{font-size:14px;padding:12px 13px;font-weight:700;background:rgba(20,26,32,.88)}
+  #height{position:fixed;bottom:48px;left:50%;transform:translateX(-50%);z-index:6;display:grid;grid-template-columns:repeat(3,auto);gap:7px;align-items:center;justify-items:center}
+  #height button{font-size:20px;padding:10px 0;width:58px;height:50px;border-radius:999px} #height #b-level{font-size:14px;width:auto;padding:10px 14px}
   #height button:active{background:#b98a3c}
   #hint{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:5;font-size:12.5px;white-space:nowrap;
         background:rgba(0,0,0,.55);padding:7px 14px;border-radius:999px;max-width:94vw;overflow:hidden;text-overflow:ellipsis}
@@ -58,11 +58,9 @@
   <div id="err"></div>
 </div>
 <div id="height">
-  <button id="b-level">⟲ <span id="t-level">Level</span></button>
-  <button id="b-left">◀ <span id="t-left">Left</span></button>
-  <button id="b-right"><span id="t-right">Right</span> ▶</button>
-  <button id="b-down">▼ <span id="t-down">Down</span></button>
-  <button id="b-up">▲ <span id="t-up">Up</span></button>
+  <span></span><button id="b-up" aria-label="Up">▲</button><span></span>
+  <button id="b-left" aria-label="Left">◀</button><button id="b-level">⟲ <span id="t-level">Level</span></button><button id="b-right" aria-label="Right">▶</button>
+  <span></span><button id="b-down" aria-label="Down">▼</button><span></span>
 </div>
 <div id="hint">🖱️ Drag = look &nbsp;·&nbsp; Wheel / pinch = zoom &nbsp;·&nbsp; Right-drag / two fingers = move &nbsp;·&nbsp; Double-tap = focus there</div>
 
@@ -381,10 +379,6 @@ function setLang(l){
   spinBtn.textContent = t.spin;
   document.getElementById('b-lang').textContent = t.lang;
   document.getElementById('t-load').textContent = t.load;
-  document.getElementById('t-up').textContent = t.up;
-  document.getElementById('t-down').textContent = t.down;
-  document.getElementById('t-left').textContent = t.left;
-  document.getElementById('t-right').textContent = t.right;
   document.getElementById('t-level').textContent = t.level;
   lookBtn.textContent = t.look;
   document.getElementById('hint').textContent = t.hint;
