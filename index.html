@@ -170,14 +170,21 @@ function animateTo(pos, tgt){
 /* Look-around mode: drag turns your head in place (like standing there).
    Orbit mode: drag circles around the building. */
 let lookMode = false;
+let spinning = false;
 const lookBtn = document.getElementById('b-look');
+function setSpin(on){
+  spinning = on;
+  controls.autoRotate = on && !lookMode;
+  document.getElementById('b-spin').classList.toggle('on', on);
+}
 function setLookMode(on){
   lookMode = on;
   controls.enableRotate = !on;
   controls.enablePan = !on;
+  controls.autoRotate = spinning && !on;
   lookBtn.classList.toggle('on', on);
 }
-lookBtn.addEventListener('click', () => setLookMode(!lookMode));
+lookBtn.addEventListener('pointerdown', e => { e.preventDefault(); setLookMode(!lookMode); });
 
 function headTurn(dYaw, dPitch){
   const dir = controls.target.clone().sub(camera.position);
@@ -193,6 +200,7 @@ function headTurn(dYaw, dPitch){
 const pointers = new Map();
 let lastTap = 0, tapX = 0, tapY = 0;
 renderer.domElement.addEventListener('pointerdown', e => {
+  if(spinning) setSpin(false);
   pointers.set(e.pointerId, {x:e.clientX, y:e.clientY});
 });
 renderer.domElement.addEventListener('pointermove', e => {
@@ -289,10 +297,7 @@ document.querySelectorAll('[data-view]').forEach(b =>
   b.addEventListener('click', () => goView(b.dataset.view)));
 
 const spinBtn = document.getElementById('b-spin');
-spinBtn.addEventListener('click', () => {
-  controls.autoRotate = !controls.autoRotate;
-  spinBtn.classList.toggle('on', controls.autoRotate);
-});
+spinBtn.addEventListener('pointerdown', e => { e.preventDefault(); setSpin(!spinning); });
 document.getElementById('b-full').addEventListener('click', () => {
   document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 });
@@ -371,6 +376,7 @@ renderer.setAnimationLoop(() => {
     if(tween.k >= 1) tween = null;
   }
   if(turnDir !== 0) headTurn(turnDir * 0.014, 0);
+  if(spinning && lookMode) headTurn(0.0035, 0);
   if(heightDir !== 0){
     const dy = heightDir * 0.35;
     const newY = THREE.MathUtils.clamp(camera.position.y + dy, 0.6, 90);
